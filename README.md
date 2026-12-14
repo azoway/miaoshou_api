@@ -20,17 +20,37 @@ cp .env.example .env   # 填写 app_id / app_secret / access_token
 python scripts/example_list_pois.py
 ```
 
+## 脚本
+
+### 美团门店当前推广余额.py
+
+按门店批量查询推广账户余额，复用本机已登录的外卖商家端（wm-merchant）登录态。
+
+```bash
+python "美团门店当前推广余额.py"                 # 账号下全部门店
+python "美团门店当前推广余额.py" --poi 35336827  # 指定门店，可重复
+python "美团门店当前推广余额.py" --limit 50       # 只查前 50 家
+python "美团门店当前推广余额.py" --dry-run        # 示例数据，验证流程
+python "美团门店当前推广余额.py" --resume         # 断点续跑
+python "美团门店当前推广余额.py" --json out.json --csv out.csv
+```
+
+门店列表来自 `wm-merchant session list-poi --all --json`；余额走 `.env` 中的
+`PROMOTION_BALANCE_API`。未配置该变量时只做流程校验（需配合 `--dry-run`）。
+并发默认 5，单店失败重试 2 次（2s/4s），逐店写入 `logs/promotion_balance_progress.jsonl`。
+
 ## 目录结构
 
 ```
 miaoshou_api/
-├── config.py                 # 环境变量加载与自检
+├── config.py                      # 环境变量加载与自检
+├── 美团门店当前推广余额.py          # 门店推广余额批量查询
 ├── meituan/
-│   ├── client.py             # HTTP 客户端
-│   └── apis/                 # 业务接口模块
-│       └── poi.py            # 门店接口示例
+│   ├── client.py                  # HTTP 客户端
+│   └── apis/                      # 业务接口模块
+│       └── poi.py                 # 门店接口示例
 ├── scripts/
-│   └── example_list_pois.py  # 示例脚本
+│   └── example_list_pois.py       # 示例脚本
 ├── requirements.txt
 └── .env.example
 ```
