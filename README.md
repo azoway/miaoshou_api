@@ -39,6 +39,47 @@ python "美团门店当前推广余额.py" --json out.json --csv out.csv
 `PROMOTION_BALANCE_API`。未配置该变量时只做流程校验（需配合 `--dry-run`）。
 并发默认 5，单店失败重试 2 次（2s/4s），逐店写入 `logs/promotion_balance_progress.jsonl`。
 
+## wm-merchant 能力抽离（meituan.wm）
+
+`meituan/wm/` 用纯 Python 标准库复刻了 wm-merchant 的核心能力，不需要起子进程，也不依赖 `requests`：
+
+| 模块 | 作用 |
+| --- | --- |
+| `meituan/wm/auth.py` | 读取本机登录态（`~/meituan/waimai/merchant/session.json` + `auth-token.json`），拼出 `Cookie` 请求头，提供脱敏后的 `masked()` |
+| `meituan/wm/schema.py` | 读取 wm-merchant 的接口定义缓存（`~/.mtwm_e_cli/cache/mtcli_cache.json`）：分组、方法、请求体字段、关键词搜索 |
+| `meituan/wm/client.py` | 按 Schema 自动拼 URL / query / body / header，直连网关，统一解析响应与错误、2s/4s 退避重试 |
+| `meituan/wm/__main__.py` | 命令行入口，方便探查与调试 |
+
+```python
+from meituan.wm import WmClient, WmAuth, WmApiError
+
+WmAuth.load().masked()          # 查看当前登录账号/门店（Token、bsid 已脱敏）
+
+client = WmClient()             # 自动读取登录态与 Schema
+client.search("评论")            # 按关键词找接口
+client.describe("poi", "get-poi-info-v2")   # 查看入参、请求体、URL
+
+info = client.call_data("poi", "get-poi-info-v2", poiId=35336827, fields="BASIC")
+ids = client.call_data("account", "query-account-pois", acctId=client.auth.acct_id)
+```
+
+也可以直接用命令行：
+
+```bash
+python -m meituan.wm whoami
+python -m meituan.wm groups
+python -m meituan.wm methods promotion
+python -m meituan.wm search 账单
+python -m meituan.wm describe comment comment-list
+python -m meituan.wm call poi get-poi-info-v2 poiId=35336827 fields=BASIC
+```
+
+请求头规则（抓包 + 实测）：`Cookie`（acctId / acctName / bsid / isChain / token / wmPoiId / set_info 七段）、`X-Epassport-Token`（+ `token`）、`account-id` 缺一不可；只带 Cookie 会报 50101，缺 `account-id` 会报 `acctId 未注入`。另外从 `session.json` 读取 `tokenRef.path` 可定位 token 文件，也可用环境变量 `WM_SESSION_FILE` / `WM_AUTH_TOKEN_FILE` / `WM_SCHEMA_CACHE` 覆盖默认路径。
+
+已验证可直连：`poi.get-poi-info-v2`、`account.query-account-pois`（返回 473 个门店 ID）。Schema 共 22 个分组 290 个方法，均可用 `describe` 查看。
+
+已知限制：wm-merchant 会对每个请求额外附带动态生成的风控签名头 `mtgsig` 以及 `?csecplatform=7&csecversion=1.5.1`、`agent-name` 等，部分接口在网关层校验该签名。缺少签名的直连会被 openresty 拦截返回 HTTP 403（`X-Forbid-Code`），例如 `comment.comment-list`、`account.search-account-pois`。SDK 不伪造该签名，遇到时抛出 `WmApiError(code="WAF_BLOCKED")` 并提示改用 wm-merchant 对应子命令。另外 Schema 的 `path` 字段常是测试环境地址，SDK 按 `serviceConfig[env].address + relativePath` 取线上地址。
+
 ## 目录结构
 
 ```
@@ -47,6 +88,11 @@ miaoshou_api/
 ├── 美团门店当前推广余额.py          # 门店推广余额批量查询
 ├── meituan/
 │   ├── client.py                  # HTTP 客户端
+│   ├── wm/                        # wm-merchant 能力抽离（纯标准库）
+│   │   ├── auth.py                # 登录态读取、Cookie 拼装
+│   │   ├── schema.py              # 接口定义缓存
+│   │   ├── client.py              # 直连网关的 WmClient
+│   │   └── __main__.py            # python -m meituan.wm 入口
 │   └── apis/                      # 业务接口模块
 │       └── poi.py                 # 门店接口示例
 ├── scripts/
